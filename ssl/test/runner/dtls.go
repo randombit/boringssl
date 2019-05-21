@@ -149,7 +149,7 @@ func (c *Conn) readDTLSRecordHeader(b []byte) (headerLen int, recordLen int, typ
 
 func (c *Conn) dtlsDoReadRecord(want recordType) (recordType, []byte, error) {
 	// Read a new packet only if the current one is empty.
-	var newPacket bool
+	// var newPacket bool
 	if c.rawInput.Len() == 0 {
 		// Pick some absurdly large buffer size.
 		c.rawInput.Grow(maxCiphertext + dtlsMaxRecordHeaderLen)
@@ -162,7 +162,7 @@ func (c *Conn) dtlsDoReadRecord(want recordType) (recordType, []byte, error) {
 			return 0, nil, fmt.Errorf("dtls: exceeded maximum packet length")
 		}
 		c.rawInput.Write(buf[:n])
-		newPacket = true
+		// newPacket = true
 	}
 
 	// Consume the next record from the buffer.
@@ -194,9 +194,11 @@ func (c *Conn) dtlsDoReadRecord(want recordType) (recordType, []byte, error) {
 
 	// Require that ChangeCipherSpec always share a packet with either the
 	// previous or next handshake message.
+	/*
 	if newPacket && typ == recordTypeChangeCipherSpec && c.rawInput.Len() == 0 {
 		return 0, nil, c.in.setErrorLocked(fmt.Errorf("dtls: ChangeCipherSpec not packed together with Finished"))
 	}
+	*/
 
 	return typ, data, nil
 }
