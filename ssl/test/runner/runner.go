@@ -1464,6 +1464,7 @@ func runTest(dispatcher *shimDispatcher, statusChan chan statusMsg, test *testCa
 	if len(*shimExtraFlags) > 0 {
 		flags = strings.Split(*shimExtraFlags, ";")
 	}
+	flags = append(flags, "-test-name", test.name)
 	if test.testType == serverTest {
 		flags = append(flags, "-server")
 	}
