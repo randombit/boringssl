@@ -10280,6 +10280,11 @@ func addSignatureAlgorithmTests() {
 					verifyDefault = false
 				}
 
+				// Botan accepts both ECDSAs with current bogo_shim configuration
+				if alg.id == signatureECDSAWithSHA1 || alg.id == signatureECDSAWithP521AndSHA512 {
+					verifyDefault = true
+				}
+
 				var curveFlags []string
 				var runnerCurves []CurveID
 				if alg.curve != 0 && ver.version <= VersionTLS12 {
