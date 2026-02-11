@@ -79,6 +79,9 @@ var (
 	shimConfigFile     = flag.String("shim-config", "", "A config file to use to configure the tests for this shim.")
 	includeDisabled    = flag.Bool("include-disabled", false, "If true, also runs disabled tests.")
 	repeatUntilFailure = flag.Bool("repeat-until-failure", false, "If true, the first selected test will be run repeatedly until failure.")
+	skip_dtls          = flag.Bool("skip-dtls", false, "If true, skips the tests that need DTLS support.")
+	skip_tls12         = flag.Bool("skip-tls12", false, "If true, skips the tests that need TLS 1.2 support.")
+	skip_tls13         = flag.Bool("skip-tls13", false, "If true, skips the tests that need TLS 1.3 support.")
 )
 
 // ShimConfigurations is used with the “json” package and represents a shim
@@ -20789,8 +20792,53 @@ func addCertificateSelectionTests() {
 func worker(dispatcher *shimDispatcher, statusChan chan statusMsg, c chan *testCase, shimPath string, wg *sync.WaitGroup) {
 	defer wg.Done()
 
+	needs_dtls := func(test *testCase) bool {
+		return test.protocol == dtls
+	}
+
+	needs_tls12 := func(test *testCase) bool {
+		if test.config.MaxVersion == VersionTLS12 {
+			return true
+		}
+		if test.expectations.version == VersionTLS12 {
+			return true
+		}
+		if test.resumeExpectations != nil && test.resumeExpectations.version == VersionTLS12 {
+			return true
+		}
+		return false
+	}
+
+	needs_tls13 := func(test *testCase) bool {
+		if test.config.MinVersion == VersionTLS13 || test.config.MaxVersion == VersionTLS13 {
+			return true
+		}
+		if test.expectations.version == VersionTLS13 {
+			return true
+		}
+		if test.resumeExpectations != nil && test.resumeExpectations.version == VersionTLS13 {
+			return true
+		}
+		return false;
+	}
+
 	for test := range c {
 		var err error
+
+		if needs_dtls(test) && *skip_dtls {
+			statusChan <- statusMsg{test: test, statusType: statusDisabled}
+			continue
+		}
+
+		if needs_tls12(test) && *skip_tls12 {
+			statusChan <- statusMsg{test: test, statusType: statusDisabled}
+			continue
+		}
+
+		if needs_tls13(test) && *skip_tls13 {
+			statusChan <- statusMsg{test: test, statusType: statusDisabled}
+			continue
+		}
 
 		if *mallocTest >= 0 {
 			for mallocNumToFail := int64(*mallocTest); ; mallocNumToFail++ {
@@ -20819,6 +20867,7 @@ type statusType int
 
 const (
 	statusStarted statusType = iota
+	statusDisabled
 	statusShimStarted
 	statusDone
 )
@@ -20844,7 +20893,10 @@ func statusPrinter(doneChan chan *testresult.Results, statusChan chan statusMsg,
 			fmt.Print(erase)
 		}
 
-		if msg.statusType == statusStarted {
+		if msg.statusType == statusDisabled {
+			fmt.Printf("DISABLED (%s)\n", msg.test.name)
+			testOutput.AddSkip(msg.test.name)
+		} else if msg.statusType == statusStarted {
 			started++
 		} else if msg.statusType == statusDone {
 			done++
