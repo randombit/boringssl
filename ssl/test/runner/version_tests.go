@@ -182,14 +182,18 @@ func addVersionNegotiationTests() {
 		name:     "ConflictingVersionNegotiation",
 		config: Config{
 			Bugs: ProtocolBugs{
-				SendClientVersion:          VersionTLS12,
-				SendSupportedVersions:      []uint16{VersionTLS11},
+				// Upstream sends ClientVersion=TLS12, SupportedVersions=[TLS11]
+				// and expects TLS 1.1. Botan does not support TLS 1.1, so we
+				// swap the values. This makes the test a duplicate of -2 but
+				// still validates that the extension takes precedence.
+				SendClientVersion:          VersionTLS11,
+				SendSupportedVersions:      []uint16{VersionTLS12},
 				IgnoreTLS13DowngradeRandom: true,
 			},
 		},
 		// The extension takes precedence over the ClientHello version.
 		expectations: connectionExpectations{
-			version: VersionTLS11,
+			version: VersionTLS12,
 		},
 	})
 

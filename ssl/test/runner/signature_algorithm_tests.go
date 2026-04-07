@@ -114,9 +114,14 @@ func addSignatureAlgorithmTests() {
 				}
 
 				// By default, BoringSSL does not accept these algorithms.
+				// Upstream also excludes ECDSA-SHA1 and ECDSA-P521-SHA512
+				// here, but Botan's default policy accepts them.
 				verifyDefault := !shouldFail
-				if alg.id == signatureECDSAWithSHA1 || alg.id == signatureECDSAWithP521AndSHA512 || alg.id == signatureEd25519 || isTLS13PKCS1 {
+				if alg.id == signatureEd25519 || isTLS13PKCS1 {
 					verifyDefault = false
+				}
+				if alg.id == signatureECDSAWithSHA1 || alg.id == signatureECDSAWithP521AndSHA512 {
+					verifyDefault = true
 				}
 
 				var curveFlags []string

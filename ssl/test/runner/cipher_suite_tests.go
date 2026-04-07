@@ -558,10 +558,11 @@ func addRSAClientKeyExchangeTests() {
 			testType: serverTest,
 			name:     fmt.Sprintf("BadRSAClientKeyExchange-%d", bad),
 			config: Config{
-				// Ensure the ClientHello version and final
-				// version are different, to detect if the
-				// server uses the wrong one.
-				MaxVersion:   VersionTLS11,
+				// Upstream uses VersionTLS11 to ensure the ClientHello
+				// version and final version differ. Botan does not
+				// support TLS 1.1, so we use TLS 1.2 which means
+				// this particular aspect is not tested.
+				MaxVersion:   VersionTLS12,
 				CipherSuites: []uint16{TLS_RSA_WITH_AES_128_CBC_SHA},
 				Bugs: ProtocolBugs{
 					BadRSAClientKeyExchange: bad,
