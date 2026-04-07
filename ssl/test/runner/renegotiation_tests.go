@@ -233,7 +233,9 @@ func addRenegotiationTests() {
 		name:        "Renegotiate-SameClientVersion",
 		renegotiate: 1,
 		config: Config{
-			MaxVersion: VersionTLS10,
+			// Upstream uses VersionTLS10. Botan does not support
+			// TLS 1.0, so we use TLS 1.2 instead.
+			MaxVersion: VersionTLS12,
 			Bugs: ProtocolBugs{
 				RequireSameRenegoClientVersion: true,
 			},

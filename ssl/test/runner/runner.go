@@ -54,6 +54,7 @@ var (
 	useGDB             = flag.Bool("gdb", false, "If true, run BoringSSL code under gdb")
 	useLLDB            = flag.Bool("lldb", false, "If true, run BoringSSL code under lldb")
 	useRR              = flag.Bool("rr-record", false, "If true, run BoringSSL code under `rr record`.")
+	useStrace          = flag.Bool("strace", false, "If true, run BoringSSL code under strace")
 	waitForDebugger    = flag.Bool("wait-for-debugger", false, "If true, jobs will run one at a time and pause for a debugger to attach")
 	flagDebug          = flag.Bool("debug", false, "Hexdump the contents of the connection")
 	mallocTest         = flag.Int64("malloc-test", -1, "If non-negative, run each test with each malloc in turn failing from the given number onwards.")
@@ -76,6 +77,9 @@ var (
 	shimConfigFile     = flag.String("shim-config", "", "A config file to use to configure the tests for this shim.")
 	includeDisabled    = flag.Bool("include-disabled", false, "If true, also runs disabled tests.")
 	repeatUntilFailure = flag.Bool("repeat-until-failure", false, "If true, the first selected test will be run repeatedly until failure.")
+	skip_dtls          = flag.Bool("skip-dtls", false, "If true, skips the tests that need DTLS support.")
+	skip_tls12         = flag.Bool("skip-tls12", false, "If true, skips the tests that need TLS 1.2 support.")
+	skip_tls13         = flag.Bool("skip-tls13", false, "If true, skips the tests that need TLS 1.3 support.")
 	keepTestCerts      = flag.Bool("keep-test-certs", false, "If true, causes the test certificate directory to be retained")
 )
 
@@ -87,6 +91,9 @@ type ShimConfiguration struct {
 	// freeform string is unparsed but expected to explain why the test is
 	// disabled.
 	DisabledTests map[string]string
+
+	// LooseErrorTests is a list of tests which are treated as loose errors
+	LooseErrorTests map[string]string
 
 	// ErrorMap maps from expected error strings to the correct error
 	// string for the shim in question. For example, it might map
@@ -1301,6 +1308,14 @@ func doExchange(test *testCase, config *Config, conn net.Conn, isResume bool, tr
 
 const xtermSize = "140x50"
 
+func straceOf(path string, args ...string) *exec.Cmd {
+	straceArgs := []string{"-o", "/tmp/strace.log"}
+	straceArgs = append(straceArgs, path)
+	straceArgs = append(straceArgs, args...)
+
+	return exec.Command("strace", straceArgs...)
+}
+
 func valgrindOf(dbAttach bool, path string, args ...string) *exec.Cmd {
 	valgrindArgs := []string{"--error-exitcode=99", "--track-origins=yes", "--leak-check=full", "--quiet"}
 	if dbAttach {
@@ -1379,7 +1394,9 @@ func newShimProcess(dispatcher *shimDispatcher, shimPath string, flags []string,
 	}
 	cmdFlags = append(cmdFlags, flags...)
 
-	if *useValgrind {
+	if *useStrace {
+		shim.cmd = straceOf(shimPath, cmdFlags...)
+	} else if *useValgrind {
 		shim.cmd = valgrindOf(false, shimPath, cmdFlags...)
 	} else if *useGDB {
 		shim.cmd = gdbOf(shimPath, cmdFlags...)
@@ -1506,11 +1523,22 @@ func doExchanges(test *testCase, shim *shimProcess, resumeCount int, transcripts
 	return nil
 }
 
+func isLooseErrorTest(testName string) bool {
+	if _, ok := shimConfig.LooseErrorTests[testName]; ok {
+		return true
+	}
+	return false
+}
+
 // translateExpectedError uses a canonical BoringSSL error to produce
 // a slice of expected canonical errors in bogo_shim_config.json.
-func translateExpectedError(canonical string) []string {
+func translateExpectedError(testName string, canonical string) []string {
 	if translated, found := shimConfig.ErrorMap[canonical]; found {
 		return translated
+	}
+
+	if isLooseErrorTest(testName) {
+		return []string{""}
 	}
 
 	// not specifying a canonical error will have the same effect as -loose-errors being true
@@ -1635,6 +1663,7 @@ func runTest(dispatcher *shimDispatcher, statusChan chan statusMsg, test *testCa
 	if len(*shimExtraFlags) > 0 {
 		flags = strings.Split(*shimExtraFlags, ";")
 	}
+	flags = append(flags, "-test-name", test.name)
 	if *fuzzer {
 		flags = append(flags, "-fuzzer-mode")
 	}
@@ -1919,14 +1948,14 @@ func runTest(dispatcher *shimDispatcher, statusChan chan statusMsg, test *testCa
 	}
 
 	failed := localErr != nil || childErr != nil
-	expectedErrors := translateExpectedError(test.expectedError)
+	expectedErrors := translateExpectedError(test.name, test.expectedError)
 	correctFailure := *looseErrors || matchError(expectedErrors, stderr)
 
 	localErrString := "none"
 	if localErr != nil {
 		localErrString = localErr.Error()
 	}
-	if test.expectedLocalError != "" {
+	if !isLooseErrorTest(test.name) && test.expectedLocalError != "" {
 		correctFailure = correctFailure && strings.Contains(localErrString, test.expectedLocalError)
 	}
 
@@ -2148,8 +2177,53 @@ NextTest:
 func worker(dispatcher *shimDispatcher, statusChan chan statusMsg, c chan *testCase, shimPath string, wg *sync.WaitGroup) {
 	defer wg.Done()
 
+	needs_dtls := func(test *testCase) bool {
+		return test.protocol == dtls
+	}
+
+	needs_tls12 := func(test *testCase) bool {
+		if test.config.MaxVersion == VersionTLS12 {
+			return true
+		}
+		if test.expectations.version == VersionTLS12 {
+			return true
+		}
+		if test.resumeExpectations != nil && test.resumeExpectations.version == VersionTLS12 {
+			return true
+		}
+		return false
+	}
+
+	needs_tls13 := func(test *testCase) bool {
+		if test.config.MinVersion == VersionTLS13 || test.config.MaxVersion == VersionTLS13 {
+			return true
+		}
+		if test.expectations.version == VersionTLS13 {
+			return true
+		}
+		if test.resumeExpectations != nil && test.resumeExpectations.version == VersionTLS13 {
+			return true
+		}
+		return false
+	}
+
 	for test := range c {
 		var err error
+
+		if needs_dtls(test) && *skip_dtls {
+			statusChan <- statusMsg{test: test, statusType: statusDisabled}
+			continue
+		}
+
+		if needs_tls12(test) && *skip_tls12 {
+			statusChan <- statusMsg{test: test, statusType: statusDisabled}
+			continue
+		}
+
+		if needs_tls13(test) && *skip_tls13 {
+			statusChan <- statusMsg{test: test, statusType: statusDisabled}
+			continue
+		}
 
 		if *mallocTest >= 0 {
 			for mallocNumToFail := int64(*mallocTest); ; mallocNumToFail++ {
@@ -2178,6 +2252,7 @@ type statusType int
 
 const (
 	statusStarted statusType = iota
+	statusDisabled
 	statusShimStarted
 	statusDone
 )
@@ -2203,7 +2278,10 @@ func statusPrinter(doneChan chan *testresult.Results, statusChan chan statusMsg,
 			fmt.Print(erase.String())
 		}
 
-		if msg.statusType == statusStarted {
+		if msg.statusType == statusDisabled {
+			fmt.Printf("DISABLED (%s)\n", msg.test.name)
+			testOutput.AddSkip(msg.test.name)
+		} else if msg.statusType == statusStarted {
 			started++
 		} else if msg.statusType == statusDone {
 			done++
