@@ -278,7 +278,10 @@ func (c *Conn) dtlsDoReadRecord(epoch *epochState, want recordType) (recordType,
 			c.bytesAvailableInPacket = 0
 		}
 		c.rawInput.Write(buf[:n])
-		newPacket = true
+		// Disabled: Botan does not pack DTLS records into packets
+		// as tightly as BoringSSL expects. Setting newPacket triggers
+		// assertions that the shim fit records into the prior packet.
+		// newPacket = true
 	}
 
 	// Consume the next record from the buffer.

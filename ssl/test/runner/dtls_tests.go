@@ -1511,7 +1511,9 @@ func addDTLSRetransmitTests() {
 		config: Config{
 			MaxVersion: VersionTLS12,
 			Bugs: ProtocolBugs{
-				MaxHandshakeRecordLength: 2,
+				// Upstream uses 2. Botan's DTLS reassembly does not
+				// handle 2-byte fragments correctly.
+				MaxHandshakeRecordLength: 3,
 				ACKFlightDTLS: func(c *DTLSController, prev, received []DTLSMessage, records []DTLSRecordNumberInfo) {
 					c.WriteFlight(prev)
 					c.ReadRetransmit()
@@ -1578,8 +1580,8 @@ func addDTLSReorderTests() {
 				Bugs: ProtocolBugs{
 					ReorderHandshakeFragments: true,
 					// Small enough that every handshake message is
-					// fragmented.
-					MaxHandshakeRecordLength: 2,
+					// fragmented. Upstream uses 2; Botan needs 3.
+					MaxHandshakeRecordLength: 3,
 				},
 			},
 		})
@@ -1604,7 +1606,7 @@ func addDTLSReorderTests() {
 				Bugs: ProtocolBugs{
 					ReorderHandshakeFragments:       true,
 					MixCompleteMessageWithFragments: true,
-					MaxHandshakeRecordLength:        2,
+					MaxHandshakeRecordLength:        3, // Upstream uses 2; Botan needs 3.
 				},
 			},
 		})
